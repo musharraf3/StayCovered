@@ -12,6 +12,8 @@ import html
 import json
 from pathlib import Path
 
+from .safe_paths import scoped_file
+
 from .corpus import Chunk
 from .models import ReviewResult, Severity
 
@@ -182,6 +184,6 @@ nothing, decides nothing, and is not legal advice. All data on this page is synt
 def write_report(result: ReviewResult, request: dict, by_id: dict[str, Chunk],
                  out_dir: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{result.request_id}__{result.arm.replace('+', '_')}.html"
+    path = scoped_file(out_dir, f"{result.request_id}__{result.arm.replace('+', '_')}.html")
     path.write_text(render(result, request, by_id), encoding="utf-8")
     return path

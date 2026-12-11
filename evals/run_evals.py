@@ -37,6 +37,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from staycovered.safe_paths import scoped_file  # noqa: E402
+
 from staycovered.corpus import chunk_index, load_corpus  # noqa: E402
 from staycovered.grounding import apply_guard  # noqa: E402
 from staycovered.models import ReviewResult  # noqa: E402
@@ -90,7 +92,7 @@ def score_case(r: ReviewResult, gold: dict) -> dict:
 
 
 def get_result(request: dict, arm: str, skip_cached: bool) -> ReviewResult:
-    cache = OUT / f"{request['request_id']}__{arm.replace('+', '_')}.json"
+    cache = scoped_file(OUT, f"{request['request_id']}__{arm.replace('+', '_')}.json")
     if skip_cached and cache.exists():
         r = ReviewResult.from_dict(json.loads(cache.read_text(encoding="utf-8")))
         r = apply_guard(r, chunk_index(load_corpus()))

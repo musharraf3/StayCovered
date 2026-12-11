@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -100,9 +99,7 @@ def _print(result: ReviewResult) -> None:
 
 def _load(args: argparse.Namespace) -> ReviewResult:
     request = json.loads(Path(args.case).read_text(encoding="utf-8"))
-    offline = args.offline or not os.environ.get("ANTHROPIC_API_KEY")
-    if offline and not args.offline:
-        print("(no ANTHROPIC_API_KEY — replaying cached output from a real API run)\n")
+    offline = not args.live
     if offline:
         from .offline import run_offline
         return run_offline(request, args.arm)
@@ -145,7 +142,9 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--case", required=True)
         p.add_argument("--arm", default="worker+skill",
                        choices=["worker", "worker+skill", "teacher+skill"])
-        p.add_argument("--offline", action="store_true")
+        mode = p.add_mutually_exclusive_group()
+        mode.add_argument("--offline", action="store_true", help="Use bundled results (default)")
+        mode.add_argument("--live", action="store_true", help="Explicitly send case data to Anthropic; use synthetic data only")
         if name == "review":
             p.add_argument("--json", action="store_true")
         else:

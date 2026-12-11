@@ -55,7 +55,9 @@ python -m staycovered review --case examples/cases/case_02.json --offline
 python -m staycovered report --case examples/cases/case_02.json --offline
 
 # Live mode + evals (urllib only — zero dependencies):
+# Explicit --live sends input data to Anthropic. Use synthetic data only.
 export ANTHROPIC_API_KEY=sk-ant-...
+python -m staycovered review --case examples/cases/case_02.json --live
 python evals/run_evals.py
 ```
 
