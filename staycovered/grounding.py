@@ -1,7 +1,8 @@
 """Groundedness guard v3.
 
 Same contract as ClearAnswer's v2 — each citation names a chunk_id and the
-quote must exist verbatim (normalized, fuzzy >= 0.85) in THAT chunk — plus one
+quote must exist verbatim (ignoring case and punctuation; a changed number,
+negation or word is never verified) in THAT chunk — plus one
 stricter rule for the agentic setting: the cited chunk must actually have been
 retrieved through a logged lookup_rules call in this review. A citation to a
 chunk the agent never looked up is unverified by definition, even if the quote
@@ -10,31 +11,24 @@ happens to match. Pure Python, runs in every mode.
 
 from __future__ import annotations
 
-import difflib
-import re
-
 from .corpus import Chunk
 from .models import GroundednessReport, ReviewResult
+from .strictquote import check_quote
 
-FUZZY = 0.85
+REASONS = {
+    "changes_number": "a number differs from the cited chunk",
+    "changes_negation": "a negation differs from the cited chunk",
+    "changes_wording": "the wording differs from the cited chunk",
+    "cuts_off_negation": "quote drops a negation that comes just before it",
+    "too_short": "quote too short to verify",
+    "empty": "empty quote",
+    "not_found": "quote not found in cited chunk",
+}
 
 
-def _norm(t: str) -> str:
-    return re.sub(r"[^a-z0-9 ]", " ", re.sub(r"\s+", " ", t.lower())).strip()
-
-
-def _in_chunk(quote: str, chunk_text: str) -> bool:
-    q, h = _norm(quote), _norm(chunk_text)
-    if not q:
-        return False
-    if q in h:
-        return True
-    hw, qw = h.split(), q.split()
-    win = len(qw)
-    for i in range(0, max(1, len(hw) - win + 1)):
-        if difflib.SequenceMatcher(None, q, " ".join(hw[i:i + win])).ratio() >= FUZZY:
-            return True
-    return False
+def _check(quote: str, chunk: Chunk) -> tuple[bool, str]:
+    c = check_quote(quote, f"{chunk.title}. {chunk.text}")
+    return c.ok, REASONS.get(c.reason, c.reason)
 
 
 def apply_guard(result: ReviewResult, index: dict[str, Chunk]) -> ReviewResult:
@@ -53,11 +47,11 @@ def apply_guard(result: ReviewResult, index: dict[str, Chunk]) -> ReviewResult:
             bad.append(f"[{cit.chunk_id}] (cited but never retrieved via lookup_rules) "
                        f"“{cit.quote}”")
             continue
-        cit.verified = _in_chunk(cit.quote, f"{chunk.title}. {chunk.text}")
+        cit.verified, reason = _check(cit.quote, chunk)
         if cit.verified:
             ok += 1
         else:
-            bad.append(f"[{cit.chunk_id}] (quote not found in cited chunk) “{cit.quote}”")
+            bad.append(f"[{cit.chunk_id}] ({reason}) “{cit.quote}”")
     result.groundedness = GroundednessReport(total_quotes=total, verified_quotes=ok,
                                              unverified=bad)
     if total and ok / total < 0.8 and not result.escalate:
