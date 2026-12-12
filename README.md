@@ -42,6 +42,28 @@ Same teacher/worker bet as the rest of this series ([#2 ClearAnswer](https://git
 
 ![StayCovered glass-box report: code-computed screening finds the caretaker exemption, the agent's tool trace is fully logged, every citation machine-verified, and the member letter reads at a 4th-6th grade level](docs/report_case_02.png)
 
+## The quote guard, tested against edited evidence
+
+Every quote the model cites is now checked word for word against its source,
+ignoring only case, punctuation and spelling variants of a word. The earlier
+guard also accepted any passage that was at least 85% similar, which is how
+"within 30 days" can pass for "within 14 days" and "is covered" for "is not
+covered".
+
+`python evals/guard_eval.py` takes the 81 real quotes in the recorded
+model outputs, makes one meaning-changing edit to each (a number, an added or
+dropped "not", a swapped key word) and counts what each guard would still show
+as verified. No API key needed; results are in
+[`evals/guard_results.md`](evals/guard_results.md).
+
+| | Old guard | Strict check |
+|---|---|---|
+| Real quotes verified | 80 of 81 | 80 of 81 |
+| Edited quotes shown as verified | 141 of 163 | 0 of 163 |
+
+When a quote fails, the reviewer sees why: a number differs, a negation
+differs, the wording differs, or the quote cuts off a "no" just before it.
+
 ## Quickstart
 
 ```bash
