@@ -78,7 +78,7 @@ class TestDeadline(unittest.TestCase):
         self.assertIn("hours", f.detail)
 
     def test_passed_deadline_points_to_reconsideration_window(self):
-        f = only(check_deadline(base_case(as_of="2026-08-10T09:00:00")), "deadline")
+        f = only(check_deadline(base_case(as_of="2026-08-10T09:00:00", notice={**base_case()['notice'], 'procedural_termination_at': '2026-07-31T23:59:00'})), "deadline")
         self.assertEqual(f.severity, Severity.ERROR)
         self.assertIn("reconsideration", f.detail)
         self.assertIn("2026-10-29", f.detail)
@@ -87,11 +87,17 @@ class TestDeadline(unittest.TestCase):
         # 90 days after a July 31 deadline is Oct 29. On Dec 1 the member can
         # no longer be told coverage "can be restored without a brand-new
         # application"; the honest next step is to reapply, with help.
-        f = only(check_deadline(base_case(as_of="2026-12-01T09:00:00")), "deadline")
+        f = only(check_deadline(base_case(as_of="2026-12-01T09:00:00", notice={**base_case()['notice'], 'procedural_termination_at': '2026-07-31T23:59:00'})), "deadline")
         self.assertEqual(f.severity, Severity.ERROR)
         self.assertNotIn("without a brand-new application", f.detail)
         self.assertIn("new application", f.detail)
         self.assertTrue(f.data["reconsideration_closed"])
+
+    def test_due_date_does_not_start_the_reconsideration_clock(self):
+        f = only(check_deadline(base_case(as_of="2026-12-01T09:00:00")), "deadline")
+        self.assertIsNone(f.data["reconsideration_closed"])
+        self.assertIn("whether and when", f.detail)
+        self.assertNotIn("window has passed", f.detail)
 
 
 class TestExemption(unittest.TestCase):
@@ -169,6 +175,16 @@ class TestHours(unittest.TestCase):
         self.assertEqual(f.data["unrecognized"], ["caregiving"])
         self.assertIn("caregiving", f.detail)
 
+    def test_invalid_hours_cannot_make_the_file_ready(self):
+        for invalid in (float("inf"), float("nan"), -5, "80", True, 745):
+            with self.subTest(invalid=invalid):
+                acts = [{"type": "employment", "monthly_hours": 80},
+                        {"type": "education", "monthly_hours": invalid}]
+                f = only(check_hours(base_case(activities=acts), DOCREQ), "hours")
+                self.assertEqual(f.severity, Severity.ERROR)
+                self.assertEqual(f.data["total"], 80)
+                self.assertEqual(f.data["invalid_hours"], ["education"])
+
 
 class TestEvidence(unittest.TestCase):
     def test_any_accepted_document_is_enough(self):
@@ -206,7 +222,7 @@ class TestPolicyUsesTheDeadlineFinding(unittest.TestCase):
     def review(self, as_of):
         from staycovered.models import Decision, GroundednessReport, ReviewResult
         from staycovered.pipeline import apply_policy
-        case = base_case(as_of=as_of)
+        case = base_case(as_of=as_of, notice={**base_case()['notice'], 'procedural_termination_at': '2026-07-31T23:59:00'})
         r = ReviewResult(request_id="t", model="m", arm="worker", mode="test",
                          decision=Decision.ACTION_NEEDED, memo="", member_impact="",
                          missing_documents=[], recommended_actions=[], citations=[],
@@ -225,6 +241,24 @@ class TestPolicyUsesTheDeadlineFinding(unittest.TestCase):
         r = self.review("2026-12-01T09:00:00")
         self.assertEqual(r.decision.value, "refer_navigator")
         self.assertIn("new application", r.escalate_reason)
+
+
+class TestOfflineInputs(unittest.TestCase):
+    def test_cached_review_rejects_modified_case(self):
+        from staycovered.offline import run_offline
+        case = json.loads(CASES[0].read_text(encoding="utf-8"))
+        case["as_of"] = "2026-12-12T00:00:00"
+        with self.assertRaises(ValueError):
+            run_offline(case)
+
+    def test_cached_review_refreshes_current_code_findings(self):
+        from staycovered.offline import run_offline
+        case = next(json.loads(p.read_text(encoding="utf-8")) for p in CASES if p.stem == "case_05")
+        result = run_offline(case)
+        current = only(result.findings, "deadline")
+        self.assertIsNone(current.data["reconsideration_closed"])
+        self.assertTrue(result.escalate)
+        self.assertIn("termination date", result.escalate_reason)
 
 
 class TestRunChecks(unittest.TestCase):

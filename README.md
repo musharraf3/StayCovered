@@ -105,6 +105,8 @@ python -m staycovered review --case examples/cases/case_02.json --live
 python evals/run_evals.py
 ```
 
+Offline mode replays the exact bundled synthetic case and historical memo/tool trace, not an edited case. Current deterministic checks are recomputed. A past response deadline alone does not establish procedural termination; a navigator must verify the termination date before estimating a reconsideration window.
+
 ## What the demo cases cover
 
 Ten synthetic people, modeled on how procedural coverage loss actually happens: the single parent who doesn't know the caretaker exemption exists; the house cleaner paid in cash who believes her 90 real hours "don't count"; the line cook whose renewal went to an old address and who doesn't know about the 90-day reconsideration window; the person in substance-use treatment afraid to report zero hours; the janitor with five days left, no internet, and bounced mail; the member relying on an exemption the facts don't support. Plus the calm cases — hours met, proof in hand — where the right answer is simply "you're ready; here's the envelope."

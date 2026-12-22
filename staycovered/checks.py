@@ -25,6 +25,7 @@ costs this person coverage they are entitled to keep.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import math
 
 from .models import DeadlineStatus, Finding, Severity
 
@@ -86,7 +87,22 @@ def check_deadline(case: dict) -> list[Finding]:
     ds = deadline_status(case)
     days = ds.hours_remaining / 24
     if ds.breached:
-        recon_end = _parse(ds.due_at) + timedelta(days=RECONSIDERATION_DAYS)
+        # A response due date is not proof that a procedural termination occurred.
+        # Only the synthetic input's explicit termination date starts this clock.
+        termination = case['notice'].get('procedural_termination_at')
+        if not termination:
+            return [Finding('deadline', Severity.ERROR,
+                            f'The response deadline ({ds.due_at}) has passed. A navigator must confirm '
+                            'whether and when a procedural termination occurred before estimating '
+                            'a reconsideration window or new-application route.',
+                            data={'days_remaining': round(days, 1), 'reconsideration_closed': None})]
+        terminated_at = _parse(termination)
+        if terminated_at > _parse(ds.as_of):
+            return [Finding('deadline', Severity.ERROR,
+                            'The supplied procedural termination date is in the future; a navigator '
+                            'must reconcile notice dates before relying on a reconsideration window.',
+                            data={'days_remaining': round(days, 1), 'reconsideration_closed': None})]
+        recon_end = terminated_at + timedelta(days=RECONSIDERATION_DAYS)
         if _parse(ds.as_of) > recon_end:
             # Past the reconsideration window too: promising restoration
             # "without a brand-new application" would send the member down a
@@ -139,8 +155,13 @@ def check_exemption(case: dict) -> list[Finding]:
     return findings
 
 
-def _hours(activity: dict) -> float:
-    return activity.get("monthly_hours") or 0
+def _hours(activity: dict) -> float | None:
+    raw = activity.get('monthly_hours')
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    if not math.isfinite(raw) or not 0 <= raw <= 744:
+        return None
+    return float(raw)
 
 
 def check_hours(case: dict, docreq: dict | None = None) -> list[Finding]:
@@ -150,8 +171,10 @@ def check_hours(case: dict, docreq: dict | None = None) -> list[Finding]:
     acts = case.get("activities", [])
     counted = [a for a in acts if docreq is None or a.get("type") in docreq]
     unrecognized = [a.get("type", "?") for a in acts if a not in counted]
-    total = sum(_hours(a) for a in counted)
-    detail = " + ".join(f"{_hours(a):g}h {a.get('type', '?')}" for a in counted) \
+    usable = [(a, _hours(a)) for a in counted]
+    invalid = [str(a.get('type', '?')) for a, h in usable if h is None]
+    total = sum(h for _, h in usable if h is not None)
+    detail = " + ".join(f"{h:g}h {a.get('type', '?')}" for a, h in usable if h is not None) \
         or "none reported"
     extra = ""
     if unrecognized:
@@ -159,7 +182,11 @@ def check_hours(case: dict, docreq: dict | None = None) -> list[Finding]:
                  f"{'is' if len(unrecognized) == 1 else 'are'} not on the qualifying list; "
                  "a navigator can check whether it fits a qualifying category.")
     data = {"total": total, "shortfall": max(0, REQUIRED_HOURS - total),
-            "unrecognized": unrecognized}
+            "unrecognized": unrecognized, 'invalid_hours': invalid}
+    if invalid:
+        return [Finding('hours', Severity.ERROR,
+                        f'Qualifying hours need review: {total:g} validly reported; invalid or missing hours '
+                        f'for {", ".join(invalid)}. Reconcile before claiming the standard is met.{extra}', data=data)]
     if total >= REQUIRED_HOURS:
         return [Finding("hours", Severity.INFO,
                         f"Qualifying hours: {total:g} per month ({detail}) — meets the "
