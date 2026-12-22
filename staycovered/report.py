@@ -79,7 +79,7 @@ padding-top:12px}
 
 BANNER = {
     "likely_exempt": "LIKELY EXEMPT — claim it; the 80-hour rule may not apply at all",
-    "ready_to_submit": "READY TO SUBMIT — hours met, every claim has its proof",
+    "ready_to_submit": "READY FOR HUMAN REVIEW — no code-detected documentation gaps",
     "action_needed": "ACTION NEEDED — specific gaps, specific steps, a real deadline",
     "refer_navigator": "SEE A NAVIGATOR — free human help, and this case needs it now",
 }
@@ -93,7 +93,7 @@ def render(result: ReviewResult, request: dict, by_id: dict[str, Chunk]) -> str:
     d = result.deadline
     clock = ""
     if d:
-        label = ("DEADLINE PASSED — reconsideration window running" if d.breached
+        label = ("DEADLINE PASSED — confirm termination date with navigator" if d.breached
                  else f"{d.hours_remaining / 24:.0f} days remaining")
         clock = (f'<span class="clock{" breach" if d.breached else ""}">'
                  f'{_e(d.track)} notice · respond by {_e(d.due_at)} · {label}</span>')
