@@ -54,6 +54,12 @@ ARMS = ["worker", "worker+skill", "teacher+skill"]
 # $/1M tokens (input, output) — Anthropic list prices, July 2026
 PRICE = {"claude-haiku-4-5-20251001": (1.0, 5.0), "claude-fable-5": (10.0, 50.0)}
 
+# The recorded runs evals/results.md is built from. --offline scores exactly these
+# and fails if any is missing, rather than quietly scoring fewer cases. None means
+# every case. The teacher spot-check planned case_09 too, but it was never recorded,
+# which is why its results.md row says 2 cases.
+RECORDED = {"worker": None, "worker+skill": None, "teacher+skill": ("case_02", "case_05")}
+
 
 def fk_grade(text: str) -> float:
     sentences = max(1, len(re.findall(r"[.!?]+", text)))
@@ -93,9 +99,12 @@ def score_case(r: ReviewResult, gold: dict) -> dict:
     }
 
 
-def get_result(request: dict, arm: str, skip_cached: bool) -> ReviewResult:
+def get_result(request: dict, arm: str, skip_cached: bool, offline: bool = False) -> ReviewResult:
     cache = scoped_file(OUT, f"{request['request_id']}__{arm.replace('+', '_')}.json")
-    if skip_cached and cache.exists():
+    if offline and not cache.exists():
+        # Offline never falls through to a live (paid) call.
+        raise FileNotFoundError(f"no recorded run {cache.name}")
+    if (skip_cached or offline) and cache.exists():
         r = ReviewResult.from_dict(json.loads(cache.read_text(encoding="utf-8")))
         r = apply_guard(r, chunk_index(load_corpus()))
         return apply_policy(r)
@@ -112,14 +121,17 @@ def main() -> int:
     ap.add_argument("--skip-cached", action="store_true")
     ap.add_argument("--offline", action="store_true",
                     help="Score only the recorded runs in examples/outputs/ (no API key, no "
-                         "cost). Cases without a recording are skipped.")
+                         "cost). Fails if a run listed in RECORDED is missing.")
     ap.add_argument("--check", action="store_true",
-                    help="Do not write results.md; exit 1 if the table rows differ from it.")
+                    help="Do not write results.md; exit 1 if the table rows differ from it. "
+                         "Implies --offline, so it never starts a model call.")
     ap.add_argument("--teacher-subset", default="case_02,case_05,case_09",
                     help="Budget control: the expensive teacher arm runs only these cases "
                          "as a spot-check of the ceiling. Pass '' to run the full suite.")
     args = ap.parse_args()
     arms = [a.strip() for a in args.arms.split(",")]
+    if args.check:
+        args.offline = True  # a check compares recordings; it must never reach the API
     if args.offline:
         args.skip_cached = True
     subset = {c.strip() for c in args.teacher_subset.split(",") if c.strip()}
@@ -131,17 +143,23 @@ def main() -> int:
         cases = ([p for p in all_cases if p.stem in subset]
                  if arm == "teacher+skill" and subset else all_cases)
         if args.offline:
-            cases = [p for p in cases
-                     if (OUT / f"{p.stem}__{arm.replace('+', '_')}.json").exists()]
-            if not cases:
-                print(f"{arm}: no recorded runs, skipped")
-                continue
+            if arm not in RECORDED:
+                print(f"{arm}: no recorded runs are expected for this arm", file=sys.stderr)
+                return 1
+            wanted = RECORDED[arm]
+            cases = [p for p in all_cases if wanted is None or p.stem in wanted]
+            missing = [f"{p.stem}__{arm.replace('+', '_')}.json" for p in cases
+                       if not (OUT / f"{p.stem}__{arm.replace('+', '_')}.json").exists()]
+            if missing or (wanted and len(cases) != len(wanted)):
+                print(f"{arm}: expected recorded runs are missing from {OUT.name}/: "
+                      f"{', '.join(missing) or 'case files'}", file=sys.stderr)
+                return 1
         agg = {k: 0 for k in ["dec_ok", "mm_ok", "mm_n", "esc_ok", "tools_ok",
                               "quotes_ok", "quotes_n", "in_tok", "out_tok"]}
         fks, model_id = [], "?"
         for path in cases:
             request = json.loads(path.read_text(encoding="utf-8"))
-            r = get_result(request, arm, args.skip_cached)
+            r = get_result(request, arm, args.skip_cached, offline=args.offline)
             s = score_case(r, GOLD[request["request_id"]])
             model_id = s["model"]
             for k in ["mm_ok", "mm_n", "quotes_ok", "quotes_n", "in_tok", "out_tok"]:

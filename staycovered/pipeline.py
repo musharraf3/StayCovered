@@ -25,7 +25,8 @@ def apply_policy(result: ReviewResult) -> ReviewResult:
     toward MORE help — a passed deadline always routes to a navigator (the
     reconsideration window is time-critical), a likely exemption can never be
     silently dropped, and "ready to submit" can never stand on a file that
-    code says is short on hours or missing proof.
+    code says is short on hours or missing proof, or on a review that was
+    escalated (for example by the citation guard).
     """
     error_checks = {f.check for f in result.findings if f.severity == Severity.ERROR}
     has_exemption = any(f.check == "exemption" for f in result.findings)
@@ -65,6 +66,16 @@ def apply_policy(result: ReviewResult) -> ReviewResult:
         result.policy_notes.append(
             f"decision overridden in code: {prev} → action_needed (no exemption found "
             "by code screening)")
+
+    if result.decision == Decision.READY_TO_SUBMIT and result.escalate:
+        # An escalated memo (the citation guard could not verify it, or the model
+        # itself asked for a person) is not ready. Without this the CLI and the
+        # report showed a READY banner above "free human help recommended".
+        prev = result.decision.value
+        result.decision = Decision.ACTION_NEEDED
+        result.policy_notes.append(
+            f"decision overridden in code: {prev} → action_needed (the review was "
+            "escalated, so it is not ready to submit)")
 
     if result.decision == Decision.READY_TO_SUBMIT and (error_checks - {"deadline"}):
         prev = result.decision.value

@@ -105,7 +105,8 @@ python -m staycovered review --case examples/cases/case_02.json --live
 python evals/run_evals.py
 
 # Rescore the recorded runs with no key and no cost; fails if they no longer
-# reproduce evals/results.md (CI runs this):
+# reproduce evals/results.md or a recorded run is missing (CI runs this;
+# --check alone is offline too and never starts a model call):
 python evals/run_evals.py --offline --check
 ```
 

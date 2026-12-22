@@ -134,6 +134,56 @@ class TestPolicy(unittest.TestCase):
         self.assertTrue(any("navigator" in a for a in r.recommended_actions))
 
 
+class TestGuardAndPolicyTogether(unittest.TestCase):
+    """The guard (this PR) and the deadline routing from #2 run in one pipeline."""
+
+    def run_both(self, decision, findings=(), citations=None):
+        return apply_policy(apply_guard(result(decision=decision, citations=citations,
+                                               findings=list(findings)), INDEX))
+
+    def test_guard_escalation_takes_down_the_ready_banner(self):
+        # Before: a "ready_to_submit" memo that cited nothing was escalated by the
+        # guard but kept its ready decision, so the CLI and the HTML report showed
+        # READY FOR HUMAN REVIEW above the "free human help recommended" line.
+        r = self.run_both(Decision.READY_TO_SUBMIT, citations=[])
+        self.assertTrue(r.escalate)
+        self.assertNotEqual(r.decision, Decision.READY_TO_SUBMIT)
+        self.assertIn("cites no rule passages", r.escalate_reason)
+        self.assertTrue(any("escalat" in n for n in r.policy_notes))
+
+    def test_low_groundedness_also_takes_down_the_ready_banner(self):
+        cits = [Citation("REQ-80H", QUOTE), Citation("REQ-80H", "something never said here")]
+        r = self.run_both(Decision.READY_TO_SUBMIT, citations=cits)
+        self.assertTrue(r.escalate)
+        self.assertNotEqual(r.decision, Decision.READY_TO_SUBMIT)
+
+    def test_grounded_ready_memo_still_stands(self):
+        r = self.run_both(Decision.READY_TO_SUBMIT)
+        self.assertEqual(r.decision, Decision.READY_TO_SUBMIT)
+        self.assertFalse(r.escalate)
+
+    def test_both_windows_closed_keeps_the_new_application_route(self):
+        dl = finding("deadline", Severity.ERROR, reconsideration_closed=True)
+        for decision in (Decision.LIKELY_EXEMPT, Decision.READY_TO_SUBMIT):
+            with self.subTest(decision=decision):
+                r = self.run_both(decision, findings=[dl], citations=[])
+                self.assertEqual(r.decision, Decision.REFER_NAVIGATOR)
+                self.assertTrue(r.escalate)
+                self.assertIn("new application", r.escalate_reason)
+
+    def test_unknown_termination_date_stays_explicit(self):
+        dl = finding("deadline", Severity.ERROR, reconsideration_closed=None)
+        r = self.run_both(Decision.LIKELY_EXEMPT, findings=[dl])
+        self.assertEqual(r.decision, Decision.REFER_NAVIGATOR)
+        self.assertIn("confirm the procedural termination date", r.escalate_reason)
+
+    def test_unproven_exemption_never_ends_ready_or_unescalated(self):
+        r = self.run_both(Decision.LIKELY_EXEMPT, findings=[finding("hours", Severity.ERROR)],
+                          citations=[])
+        self.assertEqual(r.decision, Decision.ACTION_NEEDED)
+        self.assertTrue(r.escalate)
+
+
 class TestRecordedRunsAreUnchanged(unittest.TestCase):
     def test_guard_and_policy_keep_every_recorded_decision_and_quote_count(self):
         outputs = sorted((ROOT / "examples" / "outputs").glob("*.json"))
