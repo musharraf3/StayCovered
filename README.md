@@ -22,7 +22,7 @@ It is deliberately neutral on policy. The requirements are the law; losing cover
 
 ## Why "glass box" — the architecture in one paragraph
 
-The highest-stakes work is deterministic (`staycovered/checks.py`): an **exemption screen** over the federal catalog (caretaker of a young child, medically frail, pregnancy, disability benefits, SNAP/TANF alignment, and more — each with its proof document), **hours math** against the 80-hour standard, **evidence mapping** from each claimed activity to the documents that satisfy it, the **deadline clock** including the 30-day cure period and the 90-day reconsideration window most people never learn exists, and **barrier flags** (returned mail, no internet, language) that predict procedural coverage loss. The model reaches the rulebook, the clock, and the screening only through logged tool calls; citations must quote retrieved passages verbatim and are machine-verified (`staycovered/grounding.py`); and the code policy layer (`staycovered/pipeline.py`) errs only toward *more help* — a passed deadline always routes to a free human navigator, and a likely exemption can never be silently dropped.
+The highest-stakes work is deterministic (`staycovered/checks.py`): an **exemption screen** over the federal catalog (caretaker of a young child, medically frail, pregnancy, disability benefits, SNAP/TANF alignment, and more — each with its proof document), **hours math** against the 80-hour standard, **evidence mapping** from each claimed activity to the documents that satisfy it, the **deadline clock** including the 30-day cure period and the 90-day reconsideration window most people never learn exists, and **barrier flags** (returned mail, no internet, language) that predict procedural coverage loss. The model reaches the rulebook, the clock, and the screening only through logged tool calls; citations must quote retrieved passages verbatim and are machine-verified (`staycovered/grounding.py`); and the code policy layer (`staycovered/pipeline.py`) errs only toward *more help* — a passed deadline always routes to a free human navigator, a likely exemption can never be silently dropped, and a memo that calls someone exempt when code screening found no exemption is overridden and routed to a person.
 
 ## The economics, with a budget twist
 
@@ -100,6 +100,10 @@ python -m staycovered report --case examples/cases/case_02.json --offline
 export ANTHROPIC_API_KEY=sk-ant-...
 python -m staycovered review --case examples/cases/case_02.json --live
 python evals/run_evals.py
+
+# Rescore the recorded runs with no key and no cost; fails if they no longer
+# reproduce evals/results.md (CI runs this):
+python evals/run_evals.py --offline --check
 ```
 
 ## What the demo cases cover

@@ -42,6 +42,22 @@ def apply_policy(result: ReviewResult) -> ReviewResult:
         result.policy_notes.append(
             f"decision overridden in code: {prev} → refer_navigator (deadline passed)")
 
+    if result.decision == Decision.LIKELY_EXEMPT and not has_exemption:
+        # The costliest wrong answer here: a member told "you're exempt, stop
+        # counting hours" on facts that show no exemption stops working toward
+        # the 80 hours and loses coverage. Never let that stand on the model's
+        # word alone.
+        prev = result.decision.value
+        result.decision = Decision.ACTION_NEEDED
+        result.escalate = True
+        result.escalate_reason = result.escalate_reason or (
+            "Policy override: the memo says an exemption applies, but code screening "
+            "found none in the facts on file. A navigator should confirm before the "
+            "member relies on it; plan for the hours path in parallel.")
+        result.policy_notes.append(
+            f"decision overridden in code: {prev} → action_needed (no exemption found "
+            "by code screening)")
+
     if result.decision == Decision.READY_TO_SUBMIT and (error_checks - {"deadline"}):
         prev = result.decision.value
         result.decision = Decision.ACTION_NEEDED

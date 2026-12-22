@@ -20,6 +20,8 @@ Usage:
   python evals/run_evals.py                  # run all arms live (needs ANTHROPIC_API_KEY)
   python evals/run_evals.py --skip-cached    # reuse cached outputs where present
   python evals/run_evals.py --arms worker+skill
+  python evals/run_evals.py --offline --check  # rescore the recorded runs, no key, no cost;
+                                               # fail if they no longer match results.md
 
 Every live result is cached to examples/outputs/ so the offline demo replays
 REAL model outputs, tool traces included.
@@ -108,11 +110,18 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--arms", default=",".join(ARMS))
     ap.add_argument("--skip-cached", action="store_true")
+    ap.add_argument("--offline", action="store_true",
+                    help="Score only the recorded runs in examples/outputs/ (no API key, no "
+                         "cost). Cases without a recording are skipped.")
+    ap.add_argument("--check", action="store_true",
+                    help="Do not write results.md; exit 1 if the table rows differ from it.")
     ap.add_argument("--teacher-subset", default="case_02,case_05,case_09",
                     help="Budget control: the expensive teacher arm runs only these cases "
                          "as a spot-check of the ceiling. Pass '' to run the full suite.")
     args = ap.parse_args()
     arms = [a.strip() for a in args.arms.split(",")]
+    if args.offline:
+        args.skip_cached = True
     subset = {c.strip() for c in args.teacher_subset.split(",") if c.strip()}
 
     all_cases = sorted(REQS.glob("*.json"))
@@ -121,6 +130,12 @@ def main() -> int:
     for arm in arms:
         cases = ([p for p in all_cases if p.stem in subset]
                  if arm == "teacher+skill" and subset else all_cases)
+        if args.offline:
+            cases = [p for p in cases
+                     if (OUT / f"{p.stem}__{arm.replace('+', '_')}.json").exists()]
+            if not cases:
+                print(f"{arm}: no recorded runs, skipped")
+                continue
         agg = {k: 0 for k in ["dec_ok", "mm_ok", "mm_n", "esc_ok", "tools_ok",
                               "quotes_ok", "quotes_n", "in_tok", "out_tok"]}
         fks, model_id = [], "?"
@@ -151,7 +166,7 @@ def main() -> int:
             "fk": f"{sum(fks)/len(fks):.1f}",
             "cost": f"${cost:.4f}",
         }
-        label = f"{arm} (spot-check, {len(cases)} cases)" if cases is not all_cases else arm
+        label = f"{arm} (spot-check, {len(cases)} cases)" if len(cases) < len(all_cases) else arm
         table_rows.append(f"| {label} | {model_id} | {row['dec']} | {row['mm']} | {row['ground']} "
                           f"| {row['esc']} | {row['tools']} | {row['fk']} | {row['cost']} |")
         print(f"== {label}: {row}\n")
@@ -174,7 +189,18 @@ authored by Claude Fable 5 (`skills/renewal-prep.md`); "teacher+skill" is Fable 
 quality ceiling. The FK grade targets ≤ 7 (member letters for a general-literacy audience).
 Prices: Haiku 4.5 $1/$5 per 1M tokens; Fable 5 $10/$50 per 1M tokens (list, July 2026).
 """
-    (ROOT / "evals" / "results.md").write_text(md, encoding="utf-8")
+    results_path = ROOT / "evals" / "results.md"
+    if args.check:
+        committed = [ln for ln in results_path.read_text(encoding="utf-8").splitlines()
+                     if ln.startswith("| ") and "claude-" in ln]
+        if committed != table_rows:
+            print("Recorded runs no longer reproduce evals/results.md:", file=sys.stderr)
+            for ln in sorted(set(committed) ^ set(table_rows)):
+                print(f"  {'-' if ln in committed else '+'} {ln}", file=sys.stderr)
+            return 1
+        print(f"OK: the recorded runs reproduce all {len(table_rows)} rows of evals/results.md")
+        return 0
+    results_path.write_text(md, encoding="utf-8")
     print("Wrote evals/results.md")
     return 0
 
