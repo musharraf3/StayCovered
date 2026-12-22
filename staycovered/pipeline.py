@@ -31,16 +31,24 @@ def apply_policy(result: ReviewResult) -> ReviewResult:
     has_exemption = any(f.check == "exemption" for f in result.findings)
     has_barriers = any(f.check == "barriers" for f in result.findings)
 
-    if "deadline" in error_checks and result.decision != Decision.REFER_NAVIGATOR:
+    if "deadline" in error_checks:
         prev = result.decision.value
         result.decision = Decision.REFER_NAVIGATOR
         result.escalate = True
+        dl = next((f for f in result.findings if f.check == "deadline"), None)
+        closed = dl.data.get('reconsideration_closed') if dl and dl.data else None
         result.escalate_reason = (
+            "Policy override: the response deadline and the 90-day reconsideration "
+            "window have both passed, so the path back is a new application. A "
+            "navigator can help file it." if closed is True else
             "Policy override: the response deadline has passed and the 90-day "
             "reconsideration window is running. This is time-critical human-help "
-            "territory, whatever else is true about the file.")
-        result.policy_notes.append(
-            f"decision overridden in code: {prev} → refer_navigator (deadline passed)")
+            "territory, whatever else is true about the file." if closed is False else
+            "Policy override: the response deadline has passed. A navigator must confirm "
+            "the procedural termination date to determine any reconsideration window.")
+        if prev != Decision.REFER_NAVIGATOR.value:
+            result.policy_notes.append(
+                f"decision overridden in code: {prev} → refer_navigator (deadline passed)")
 
     if result.decision == Decision.READY_TO_SUBMIT and (error_checks - {"deadline"}):
         prev = result.decision.value

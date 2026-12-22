@@ -95,12 +95,17 @@ python -m staycovered review --case examples/cases/case_02.json --offline
 # Glass-box HTML report:
 python -m staycovered report --case examples/cases/case_02.json --offline
 
+# Unit tests for the deterministic checks and the quote guard (no key, no installs):
+python -m unittest discover -s tests
+
 # Live mode + evals (urllib only — zero dependencies):
 # Explicit --live sends input data to Anthropic. Use synthetic data only.
 export ANTHROPIC_API_KEY=sk-ant-...
 python -m staycovered review --case examples/cases/case_02.json --live
 python evals/run_evals.py
 ```
+
+Offline mode replays the exact bundled synthetic case and historical memo/tool trace, not an edited case. Current deterministic checks are recomputed. A past response deadline alone does not establish procedural termination; a navigator must verify the termination date before estimating a reconsideration window.
 
 ## What the demo cases cover
 
