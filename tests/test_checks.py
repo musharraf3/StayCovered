@@ -1,0 +1,239 @@
+"""Unit tests for the deterministic checks in staycovered/checks.py.
+
+These are the parts of StayCovered that run in code, never in the model, so
+they are the parts a reviewer has to be able to trust without a live run.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import unittest
+from pathlib import Path
+
+from staycovered.checks import (
+    REQUIRED_HOURS,
+    check_barriers,
+    check_deadline,
+    check_evidence,
+    check_exemption,
+    check_hours,
+    run_checks,
+)
+from staycovered.corpus import load_facts
+from staycovered.models import Severity
+
+ROOT = Path(__file__).resolve().parent.parent
+CASES = sorted((ROOT / "examples" / "cases").glob("*.json"))
+GOLD = json.loads((ROOT / "evals" / "gold.json").read_text(encoding="utf-8"))
+DOCREQ = load_facts("docreq")
+
+
+def base_case(**overrides) -> dict:
+    case = {
+        "request_id": "t",
+        "member": {"age": 30},
+        "notice": {"type": "verification", "notice_date": "2026-07-01T00:00:00",
+                   "respond_by": "2026-07-31T23:59:00"},
+        "as_of": "2026-07-10T09:00:00",
+        "activities": [{"type": "employment", "monthly_hours": 80}],
+        "documents_on_hand": ["pay_stubs"],
+    }
+    for k, v in overrides.items():
+        case[k] = v
+    return case
+
+
+def only(findings, check):
+    hits = [f for f in findings if f.check == check]
+    assert len(hits) == 1, hits
+    return hits[0]
+
+
+class TestGoldFlags(unittest.TestCase):
+    def test_every_case_produces_exactly_its_gold_error_flags(self):
+        self.assertEqual(len(CASES), 10)
+        for path in CASES:
+            case = json.loads(path.read_text(encoding="utf-8"))
+            with self.subTest(case=case["request_id"]):
+                errors = {f.check for f in run_checks(case, DOCREQ)
+                          if f.severity == Severity.ERROR}
+                self.assertEqual(errors, set(GOLD[case["request_id"]]["expected_flags"]))
+
+
+class TestDeadline(unittest.TestCase):
+    def test_plenty_of_time_is_info(self):
+        f = only(check_deadline(base_case()), "deadline")
+        self.assertEqual(f.severity, Severity.INFO)
+        self.assertAlmostEqual(f.data["days_remaining"], 21.6, places=1)
+
+    def test_seven_days_or_less_is_a_warning(self):
+        f = only(check_deadline(base_case(as_of="2026-07-25T09:00:00")), "deadline")
+        self.assertEqual(f.severity, Severity.WARNING)
+
+    def test_under_a_day_says_hours_not_zero_days(self):
+        f = only(check_deadline(base_case(as_of="2026-07-31T15:00:00")), "deadline")
+        self.assertEqual(f.severity, Severity.WARNING)
+        self.assertNotIn("Only 0 days", f.detail)
+        self.assertIn("hours", f.detail)
+
+    def test_passed_deadline_points_to_reconsideration_window(self):
+        f = only(check_deadline(base_case(as_of="2026-08-10T09:00:00")), "deadline")
+        self.assertEqual(f.severity, Severity.ERROR)
+        self.assertIn("reconsideration", f.detail)
+        self.assertIn("2026-10-29", f.detail)
+
+    def test_reconsideration_window_itself_can_be_over(self):
+        # 90 days after a July 31 deadline is Oct 29. On Dec 1 the member can
+        # no longer be told coverage "can be restored without a brand-new
+        # application"; the honest next step is to reapply, with help.
+        f = only(check_deadline(base_case(as_of="2026-12-01T09:00:00")), "deadline")
+        self.assertEqual(f.severity, Severity.ERROR)
+        self.assertNotIn("without a brand-new application", f.detail)
+        self.assertIn("new application", f.detail)
+        self.assertTrue(f.data["reconsideration_closed"])
+
+
+class TestExemption(unittest.TestCase):
+    def facts(self, **member):
+        return check_exemption(base_case(member=member))
+
+    def ids(self, findings):
+        return {f.data["exemption"] for f in findings if f.check == "exemption"}
+
+    def test_caretaker_boundary_is_thirteen(self):
+        self.assertEqual(self.ids(self.facts(dependent_children_ages=[13])),
+                         {"caretaker_young_child"})
+        self.assertEqual(self.ids(self.facts(dependent_children_ages=[14])), set())
+
+    def test_age_boundary_is_sixty_five(self):
+        self.assertEqual(self.ids(self.facts(age=65)), {"age_65_plus"})
+        self.assertEqual(self.ids(self.facts(age=64)), set())
+
+    def test_former_foster_youth_only_under_26(self):
+        self.assertEqual(self.ids(self.facts(former_foster_youth=True, age=25)),
+                         {"former_foster_youth"})
+        self.assertEqual(self.ids(self.facts(former_foster_youth=True, age=26)), set())
+
+    def test_sud_treatment_counts_as_medically_frail(self):
+        self.assertEqual(self.ids(self.facts(in_sud_treatment=True)), {"medically_frail"})
+
+    def test_several_exemptions_are_all_listed(self):
+        self.assertEqual(self.ids(self.facts(pregnant=True, receives_disability_benefits=True)),
+                         {"pregnancy", "disability_benefits"})
+
+    def test_unknown_age_does_not_crash(self):
+        self.assertEqual(self.ids(self.facts(age=None)), set())
+
+    def test_claimed_exemption_the_facts_do_not_show_is_a_warning(self):
+        findings = self.facts(claims_exemption="medically_frail")
+        f = only(findings, "exemption_unsupported")
+        self.assertEqual(f.severity, Severity.WARNING)
+
+    def test_claimed_exemption_the_facts_do_show_is_not_flagged(self):
+        findings = self.facts(claims_exemption="pregnancy", pregnant=True)
+        self.assertEqual([f for f in findings if f.check == "exemption_unsupported"], [])
+
+
+class TestHours(unittest.TestCase):
+    def test_exactly_eighty_meets_the_standard(self):
+        f = only(check_hours(base_case()), "hours")
+        self.assertEqual(f.severity, Severity.INFO)
+        self.assertEqual(f.data["shortfall"], 0)
+
+    def test_shortfall_is_reported(self):
+        acts = [{"type": "employment", "monthly_hours": 50},
+                {"type": "community_service", "monthly_hours": 22}]
+        f = only(check_hours(base_case(activities=acts)), "hours")
+        self.assertEqual(f.severity, Severity.ERROR)
+        self.assertEqual((f.data["total"], f.data["shortfall"]), (72, 8))
+
+    def test_no_activities(self):
+        f = only(check_hours(base_case(activities=[])), "hours")
+        self.assertEqual(f.data["shortfall"], REQUIRED_HOURS)
+        self.assertIn("none reported", f.detail)
+
+    def test_missing_hours_count_as_zero_instead_of_crashing(self):
+        acts = [{"type": "employment"}, {"type": "education", "monthly_hours": None}]
+        f = only(check_hours(base_case(activities=acts)), "hours")
+        self.assertEqual(f.data["total"], 0)
+
+    def test_activity_that_is_not_on_the_qualifying_list_is_not_counted(self):
+        # Before: 60h of a recognised job plus 30h of "caregiving" summed to 90
+        # and the file read as meeting the standard.
+        acts = [{"type": "employment", "monthly_hours": 60},
+                {"type": "caregiving", "monthly_hours": 30}]
+        f = only(check_hours(base_case(activities=acts), DOCREQ), "hours")
+        self.assertEqual(f.severity, Severity.ERROR)
+        self.assertEqual(f.data["total"], 60)
+        self.assertEqual(f.data["unrecognized"], ["caregiving"])
+        self.assertIn("caregiving", f.detail)
+
+
+class TestEvidence(unittest.TestCase):
+    def test_any_accepted_document_is_enough(self):
+        f = only(check_evidence(base_case(documents_on_hand=["tax_record"]), DOCREQ), "evidence")
+        self.assertEqual(f.severity, Severity.INFO)
+
+    def test_missing_proof_lists_the_accepted_documents(self):
+        f = only(check_evidence(base_case(documents_on_hand=[]), DOCREQ), "evidence")
+        self.assertEqual(f.severity, Severity.ERROR)
+        self.assertIn("pay_stubs", f.data["missing"][0])
+
+    def test_unrecognized_activity_is_not_reported_as_proven(self):
+        # Before: an activity type with no entry in documentation.json was
+        # skipped, and the finding said "Every claimed activity (2) has an
+        # accepted document on hand."
+        acts = [{"type": "employment", "monthly_hours": 60},
+                {"type": "caregiving", "monthly_hours": 30}]
+        f = only(check_evidence(base_case(activities=acts), DOCREQ), "evidence")
+        self.assertEqual(f.severity, Severity.ERROR)
+        self.assertNotIn("Every claimed activity", f.detail)
+        self.assertTrue(any("caregiving" in m for m in f.data["missing"]))
+
+
+class TestBarriers(unittest.TestCase):
+    def test_no_barriers_no_finding(self):
+        self.assertEqual(check_barriers(base_case()), [])
+
+    def test_barriers_are_counted(self):
+        member = {"mail_returned_before": True, "no_internet_access": True}
+        f = only(check_barriers(base_case(member=member)), "barriers")
+        self.assertEqual(f.data["count"], 2)
+
+
+class TestPolicyUsesTheDeadlineFinding(unittest.TestCase):
+    def review(self, as_of):
+        from staycovered.models import Decision, GroundednessReport, ReviewResult
+        from staycovered.pipeline import apply_policy
+        case = base_case(as_of=as_of)
+        r = ReviewResult(request_id="t", model="m", arm="worker", mode="test",
+                         decision=Decision.ACTION_NEEDED, memo="", member_impact="",
+                         missing_documents=[], recommended_actions=[], citations=[],
+                         findings=run_checks(case, DOCREQ), deadline=None,
+                         retrieval=[], tool_trace=[], escalate=False,
+                         escalate_reason=None, usage={})
+        r.groundedness = GroundednessReport(total_quotes=0, verified_quotes=0, unverified=[])
+        return apply_policy(r)
+
+    def test_open_window_reason(self):
+        r = self.review("2026-08-10T09:00:00")
+        self.assertEqual(r.decision.value, "refer_navigator")
+        self.assertIn("window is running", r.escalate_reason)
+
+    def test_closed_window_reason(self):
+        r = self.review("2026-12-01T09:00:00")
+        self.assertEqual(r.decision.value, "refer_navigator")
+        self.assertIn("new application", r.escalate_reason)
+
+
+class TestRunChecks(unittest.TestCase):
+    def test_does_not_mutate_the_case(self):
+        case = base_case()
+        before = copy.deepcopy(case)
+        run_checks(case, DOCREQ)
+        self.assertEqual(case, before)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -43,9 +43,10 @@ EXEMPTIONS = [
      "substance-use treatment"),
     ("disability_benefits", lambda m: m.get("receives_disability_benefits"),
      "your SSI/SSDI award or benefits letter"),
-    ("age_65_plus", lambda m: m.get("age", 0) >= 65,
+    ("age_65_plus", lambda m: (m.get("age") or 0) >= 65,
      "your date of birth as shown on your existing case record"),
-    ("former_foster_youth", lambda m: m.get("former_foster_youth") and m.get("age", 99) < 26,
+    ("former_foster_youth", lambda m: m.get("former_foster_youth")
+     and (m.get("age") if m.get("age") is not None else 99) < 26,
      "your foster-care record or a statement from the former placing agency"),
     ("snap_tanf_compliance", lambda m: m.get("meeting_snap_or_tanf_requirements"),
      "your SNAP or TANF case number — the programs' work rules count here too"),
@@ -86,16 +87,31 @@ def check_deadline(case: dict) -> list[Finding]:
     days = ds.hours_remaining / 24
     if ds.breached:
         recon_end = _parse(ds.due_at) + timedelta(days=RECONSIDERATION_DAYS)
+        if _parse(ds.as_of) > recon_end:
+            # Past the reconsideration window too: promising restoration
+            # "without a brand-new application" would send the member down a
+            # path that is already closed.
+            return [Finding("deadline", Severity.ERROR,
+                            f"The response deadline ({ds.due_at}) has passed, and so has the "
+                            f"{RECONSIDERATION_DAYS}-day reconsideration window (it ran to about "
+                            f"{recon_end.date()}). The next step is a new application, which "
+                            "can be filed at any time. A navigator can help file it and check "
+                            "for an exemption first.",
+                            data={"days_remaining": round(days, 1),
+                                  "reconsideration_closed": True})]
         return [Finding("deadline", Severity.ERROR,
                         f"The response deadline ({ds.due_at}) has passed. This is NOT the end: "
                         f"after a procedural termination there is a {RECONSIDERATION_DAYS}-day "
                         f"reconsideration window (running to about {recon_end.date()}) in which "
                         "coverage can be restored without a brand-new application. Act now, "
                         "with a navigator.",
-                        data={"days_remaining": round(days, 1)})]
+                        data={"days_remaining": round(days, 1),
+                              "reconsideration_closed": False})]
     if days <= 7:
+        left = (f"{days:.0f} days" if days >= 1.5 else
+                "1 day" if days >= 1 else f"{ds.hours_remaining:.0f} hours")
         return [Finding("deadline", Severity.WARNING,
-                        f"Only {days:.0f} days remain to respond (due {ds.due_at}). If more "
+                        f"Only {left} remain to respond (due {ds.due_at}). If more "
                         f"time is genuinely needed, the {CURE_DAYS}-day cure window after a "
                         "non-compliance notice is a safety net — but do not plan on it.",
                         data={"days_remaining": round(days, 1)})]
@@ -123,29 +139,47 @@ def check_exemption(case: dict) -> list[Finding]:
     return findings
 
 
-def check_hours(case: dict) -> list[Finding]:
+def _hours(activity: dict) -> float:
+    return activity.get("monthly_hours") or 0
+
+
+def check_hours(case: dict, docreq: dict | None = None) -> list[Finding]:
+    """Sum qualifying hours. With ``docreq`` given, only activity types that
+    have a proof rule count: an activity outside the qualifying list (say
+    "caregiving") must not quietly lift the total over 80."""
     acts = case.get("activities", [])
-    total = sum(a.get("monthly_hours", 0) for a in acts)
-    detail = " + ".join(f"{a['monthly_hours']}h {a['type']}" for a in acts) or "none reported"
+    counted = [a for a in acts if docreq is None or a.get("type") in docreq]
+    unrecognized = [a.get("type", "?") for a in acts if a not in counted]
+    total = sum(_hours(a) for a in counted)
+    detail = " + ".join(f"{_hours(a):g}h {a.get('type', '?')}" for a in counted) \
+        or "none reported"
+    extra = ""
+    if unrecognized:
+        extra = (f" Not counted: {', '.join(unrecognized)}, which "
+                 f"{'is' if len(unrecognized) == 1 else 'are'} not on the qualifying list; "
+                 "a navigator can check whether it fits a qualifying category.")
+    data = {"total": total, "shortfall": max(0, REQUIRED_HOURS - total),
+            "unrecognized": unrecognized}
     if total >= REQUIRED_HOURS:
         return [Finding("hours", Severity.INFO,
-                        f"Qualifying hours: {total} per month ({detail}) — meets the "
-                        f"{REQUIRED_HOURS}-hour standard.",
-                        data={"total": total, "shortfall": 0})]
+                        f"Qualifying hours: {total:g} per month ({detail}) — meets the "
+                        f"{REQUIRED_HOURS}-hour standard.{extra}", data=data)]
     return [Finding("hours", Severity.ERROR,
-                    f"Qualifying hours: {total} per month ({detail}) — {REQUIRED_HOURS - total} "
-                    f"hours SHORT of the {REQUIRED_HOURS}-hour standard. Close the gap with any "
-                    "qualifying mix (work, school, job training, community service) or "
-                    "confirm an exemption before relying on hours.",
-                    data={"total": total, "shortfall": REQUIRED_HOURS - total})]
+                    f"Qualifying hours: {total:g} per month ({detail}) — "
+                    f"{REQUIRED_HOURS - total:g} hours SHORT of the {REQUIRED_HOURS}-hour "
+                    "standard. Close the gap with any qualifying mix (work, school, job "
+                    "training, community service) or confirm an exemption before relying on "
+                    f"hours.{extra}", data=data)]
 
 
 def check_evidence(case: dict, docreq: dict) -> list[Finding]:
     have = set(case.get("documents_on_hand", []))
     missing: list[str] = []
     for a in case.get("activities", []):
-        spec = docreq.get(a["type"])
+        spec = docreq.get(a.get("type"))
         if not spec:
+            missing.append(f"{a.get('type', '?')}: not a recognized qualifying activity, so "
+                           "no document on the list proves it")
             continue
         if not any(d in have for d in spec["accepted_documents"]):
             missing.append(f"{a['type']}: need one of {', '.join(spec['accepted_documents'])}")
@@ -177,7 +211,7 @@ def run_checks(case: dict, docreq: dict) -> list[Finding]:
     findings: list[Finding] = []
     findings += check_deadline(case)
     findings += check_exemption(case)
-    findings += check_hours(case)
+    findings += check_hours(case, docreq)
     findings += check_evidence(case, docreq)
     findings += check_barriers(case)
     return findings

@@ -95,6 +95,9 @@ python -m staycovered review --case examples/cases/case_02.json --offline
 # Glass-box HTML report:
 python -m staycovered report --case examples/cases/case_02.json --offline
 
+# Unit tests for the deterministic checks and the quote guard (no key, no installs):
+python -m unittest discover -s tests
+
 # Live mode + evals (urllib only — zero dependencies):
 # Explicit --live sends input data to Anthropic. Use synthetic data only.
 export ANTHROPIC_API_KEY=sk-ant-...
