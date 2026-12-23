@@ -55,10 +55,12 @@ ARMS = ["worker", "worker+skill", "teacher+skill"]
 PRICE = {"claude-haiku-4-5-20251001": (1.0, 5.0), "claude-fable-5": (10.0, 50.0)}
 
 # The recorded runs evals/results.md is built from. --offline scores exactly these
-# and fails if any is missing, rather than quietly scoring fewer cases. None means
-# every case. The teacher spot-check planned case_09 too, but it was never recorded,
+# and fails if any case or recording is missing, rather than quietly scoring fewer.
+# The teacher spot-check planned case_09 too, but it was never recorded,
 # which is why its results.md row says 2 cases.
-RECORDED = {"worker": None, "worker+skill": None, "teacher+skill": ("case_02", "case_05")}
+RECORDED_CASES = tuple(f"case_{i:02d}" for i in range(1, 11))
+RECORDED = {"worker": RECORDED_CASES, "worker+skill": RECORDED_CASES,
+            "teacher+skill": ("case_02", "case_05")}
 
 
 def fk_grade(text: str) -> float:
@@ -194,7 +196,7 @@ def main() -> int:
 Generated {date.today().isoformat()} · {len(all_cases)} synthetic renewal cases · all numbers from
 REAL API runs (cached in `examples/outputs/`, tool traces included). Decision accuracy is scored on
 the model's RAW decision, before the code policy layer can rescue it. Budget note: the expensive
-teacher arm runs as a 3-case SPOT-CHECK of the quality ceiling rather than the full suite —
+teacher arm uses a selected SPOT-CHECK rather than the full suite (see the row for the\nactual number recorded) —
 sampling the ceiling instead of paying for it everywhere. Screening (exemptions, hours math,
 deadlines, evidence) is deterministic code and identical across arms.
 

@@ -3,7 +3,8 @@
 Generated 2026-07-18 · 10 synthetic renewal cases · all numbers from
 REAL API runs (cached in `examples/outputs/`, tool traces included). Decision accuracy is scored on
 the model's RAW decision, before the code policy layer can rescue it. Budget note: the expensive
-teacher arm runs as a 3-case SPOT-CHECK of the quality ceiling rather than the full suite —
+teacher arm uses a selected SPOT-CHECK rather than the full suite (see the row for the
+actual number recorded) —
 sampling the ceiling instead of paying for it everywhere. Screening (exemptions, hours math,
 deadlines, evidence) is deterministic code and identical across arms.
 

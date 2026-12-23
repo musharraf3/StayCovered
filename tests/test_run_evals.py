@@ -56,6 +56,16 @@ class TestCheckStaysOffline(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("case_04__worker_skill.json", err)
 
+    def test_missing_worker_case_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cases = Path(tmp) / "cases"
+            shutil.copytree(run_evals.REQS, cases)
+            (cases / "case_04.json").unlink()
+            with mock.patch.object(run_evals, "REQS", cases):
+                code, _, err = self.main("--offline", "--check")
+        self.assertEqual(code, 1)
+        self.assertIn("case files", err)
+
     def test_missing_teacher_recording_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "outputs"
