@@ -33,7 +33,9 @@ passes for "filled".
 
 A quote that appears in the source but may sit inside a negated clause is not
 verified: "chest pain at rest" out of "No evidence of chest pain at rest" says
-the opposite of the source. Any negation earlier in the same clause blocks the
+the opposite of the source. A verb of failure followed by "to" (optionally with up to two intervening\n-ly adverbs in the same clause) counts as a
+negation too: "meet the requirement" out of "She failed to meet the
+requirement" is blocked, as are "unable to", "refused to" and "declined to". Any negation earlier in the same clause blocks the
 quote, however far back it is, unless a contrast word ("but", "however") comes
 between them. A clause ends at a full stop, a question or exclamation mark, a
 semicolon, a line break before a list item, or a blank line. A colon does not
@@ -61,6 +63,18 @@ NEGATIONS = frozenset(
         "nothing", "nobody", "nowhere", "hardly", "barely", "scarcely",
         "t", "isn", "doesn", "don", "won", "aren", "wasn", "weren", "hasn",
         "haven", "didn", "shouldn", "wouldn", "couldn",
+    }
+)
+
+# Verbs that negate what follows when they take "to": "failed to meet the
+# requirement" says the requirement was not met, so "meet the requirement"
+# must not be quoted out of it. They count only before "to", so "the claim
+# failed" or "refused coverage" is left to the wording check.
+FAILURE_VERBS = frozenset(
+    {
+        "fail", "fails", "failed", "failing", "unable", "refuse", "refuses",
+        "refused", "refusing", "decline", "declines", "declined", "declining",
+        "neglect", "neglects", "neglected", "omit", "omits", "omitted",
     }
 )
 
@@ -295,6 +309,15 @@ def _negated(start: int, src: Tokens) -> bool:
             return False
         if tok in NEGATIONS:
             return True
+        if tok in FAILURE_VERBS:
+            k = j + 1
+            while (k <= j + 2 and k < len(src.toks)
+                   and src.clause[k] == src.clause[j]
+                   and src.toks[k].endswith("ly") and src.toks[k] not in CONTRASTS):
+                k += 1
+            if (k < len(src.toks) and src.clause[k] == src.clause[j]
+                    and src.toks[k] == "to"):
+                return True
         j -= 1
     return False
 

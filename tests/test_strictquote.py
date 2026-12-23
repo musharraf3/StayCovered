@@ -298,3 +298,37 @@ class NumericFormatRegressionTests(TestCase):
         ]:
             with self.subTest(quote=quote, source=src):
                 self.assertTrue(check_quote(quote, src).ok, quote)
+
+    def test_quote_cut_after_a_failure_verb_is_blocked(self):
+        # "failed to meet the requirement" says it was not met. Quoting the
+        # part after the verb turns a compliance failure into compliance.
+        for quote, src in [
+            ("meet the 80-hour requirement", "She failed to meet the 80-hour requirement in March."),
+            ("to meet the 80-hour requirement", "She failed to meet the 80-hour requirement."),
+            ("report her hours by the 10th", "She was unable to report her hours by the 10th."),
+            ("meet the 80-hour requirement", "She failed repeatedly to meet the 80-hour requirement."),
+            ("submit the exemption form", "She was unable reliably to submit the exemption form."),
+            ("provide proof of enrollment", "He refused to provide proof of enrollment."),
+            ("complete the job-training program", "He declined to complete the job-training program."),
+            ("submit the exemption form", "The member neglected to submit the exemption form."),
+            ("work at least 80 hours", "Members who fail to work at least 80 hours lose coverage."),
+        ]:
+            with self.subTest(quote=quote, source=src):
+                c = check_quote(quote, src)
+                self.assertFalse(c.ok, quote)
+                self.assertEqual(c.reason, "cuts_off_negation")
+
+    def test_failure_verb_without_to_is_not_a_negation(self):
+        # Only the "verb + to" construction negates what follows.
+        for quote, src in [
+            ("coverage ends after three months", "The first claim failed. Coverage ends after three months."),
+            ("appeal was filed on time", "The request was declined; the appeal was filed on time."),
+            ("reported 85 hours in March", "She failed the first review, but reported 85 hours in March."),
+            ("to submit the exemption form", "The first submission failed. To submit the exemption form, open the portal."),
+        ]:
+            with self.subTest(quote=quote, source=src):
+                self.assertTrue(check_quote(quote, src).ok, quote)
+
+    def test_contrast_word_still_ends_a_failure_verb(self):
+        src = "She failed to report in March, but reported 90 hours in April."
+        self.assertTrue(check_quote("reported 90 hours in April", src).ok)
