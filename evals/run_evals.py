@@ -20,6 +20,8 @@ Usage:
   python evals/run_evals.py                  # run all arms live (needs ANTHROPIC_API_KEY)
   python evals/run_evals.py --skip-cached    # reuse cached outputs where present
   python evals/run_evals.py --arms worker+skill
+  python evals/run_evals.py --offline --check  # rescore the recorded runs, no key, no cost;
+                                               # fail if they no longer match results.md
 
 Every live result is cached to examples/outputs/ so the offline demo replays
 REAL model outputs, tool traces included.
@@ -51,6 +53,14 @@ ARMS = ["worker", "worker+skill", "teacher+skill"]
 
 # $/1M tokens (input, output) — Anthropic list prices, July 2026
 PRICE = {"claude-haiku-4-5-20251001": (1.0, 5.0), "claude-fable-5": (10.0, 50.0)}
+
+# The recorded runs evals/results.md is built from. --offline scores exactly these
+# and fails if any case or recording is missing, rather than quietly scoring fewer.
+# The teacher spot-check planned case_09 too, but it was never recorded,
+# which is why its results.md row says 2 cases.
+RECORDED_CASES = tuple(f"case_{i:02d}" for i in range(1, 11))
+RECORDED = {"worker": RECORDED_CASES, "worker+skill": RECORDED_CASES,
+            "teacher+skill": ("case_02", "case_05")}
 
 
 def fk_grade(text: str) -> float:
@@ -91,9 +101,12 @@ def score_case(r: ReviewResult, gold: dict) -> dict:
     }
 
 
-def get_result(request: dict, arm: str, skip_cached: bool) -> ReviewResult:
+def get_result(request: dict, arm: str, skip_cached: bool, offline: bool = False) -> ReviewResult:
     cache = scoped_file(OUT, f"{request['request_id']}__{arm.replace('+', '_')}.json")
-    if skip_cached and cache.exists():
+    if offline and not cache.exists():
+        # Offline never falls through to a live (paid) call.
+        raise FileNotFoundError(f"no recorded run {cache.name}")
+    if (skip_cached or offline) and cache.exists():
         r = ReviewResult.from_dict(json.loads(cache.read_text(encoding="utf-8")))
         r = apply_guard(r, chunk_index(load_corpus()))
         return apply_policy(r)
@@ -108,11 +121,21 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--arms", default=",".join(ARMS))
     ap.add_argument("--skip-cached", action="store_true")
+    ap.add_argument("--offline", action="store_true",
+                    help="Score only the recorded runs in examples/outputs/ (no API key, no "
+                         "cost). Fails if a run listed in RECORDED is missing.")
+    ap.add_argument("--check", action="store_true",
+                    help="Do not write results.md; exit 1 if the table rows differ from it. "
+                         "Implies --offline, so it never starts a model call.")
     ap.add_argument("--teacher-subset", default="case_02,case_05,case_09",
                     help="Budget control: the expensive teacher arm runs only these cases "
                          "as a spot-check of the ceiling. Pass '' to run the full suite.")
     args = ap.parse_args()
     arms = [a.strip() for a in args.arms.split(",")]
+    if args.check:
+        args.offline = True  # a check compares recordings; it must never reach the API
+    if args.offline:
+        args.skip_cached = True
     subset = {c.strip() for c in args.teacher_subset.split(",") if c.strip()}
 
     all_cases = sorted(REQS.glob("*.json"))
@@ -121,12 +144,24 @@ def main() -> int:
     for arm in arms:
         cases = ([p for p in all_cases if p.stem in subset]
                  if arm == "teacher+skill" and subset else all_cases)
+        if args.offline:
+            if arm not in RECORDED:
+                print(f"{arm}: no recorded runs are expected for this arm", file=sys.stderr)
+                return 1
+            wanted = RECORDED[arm]
+            cases = [p for p in all_cases if wanted is None or p.stem in wanted]
+            missing = [f"{p.stem}__{arm.replace('+', '_')}.json" for p in cases
+                       if not (OUT / f"{p.stem}__{arm.replace('+', '_')}.json").exists()]
+            if missing or (wanted and len(cases) != len(wanted)):
+                print(f"{arm}: expected recorded runs are missing from {OUT.name}/: "
+                      f"{', '.join(missing) or 'case files'}", file=sys.stderr)
+                return 1
         agg = {k: 0 for k in ["dec_ok", "mm_ok", "mm_n", "esc_ok", "tools_ok",
                               "quotes_ok", "quotes_n", "in_tok", "out_tok"]}
         fks, model_id = [], "?"
         for path in cases:
             request = json.loads(path.read_text(encoding="utf-8"))
-            r = get_result(request, arm, args.skip_cached)
+            r = get_result(request, arm, args.skip_cached, offline=args.offline)
             s = score_case(r, GOLD[request["request_id"]])
             model_id = s["model"]
             for k in ["mm_ok", "mm_n", "quotes_ok", "quotes_n", "in_tok", "out_tok"]:
@@ -151,7 +186,7 @@ def main() -> int:
             "fk": f"{sum(fks)/len(fks):.1f}",
             "cost": f"${cost:.4f}",
         }
-        label = f"{arm} (spot-check, {len(cases)} cases)" if cases is not all_cases else arm
+        label = f"{arm} (spot-check, {len(cases)} cases)" if len(cases) < len(all_cases) else arm
         table_rows.append(f"| {label} | {model_id} | {row['dec']} | {row['mm']} | {row['ground']} "
                           f"| {row['esc']} | {row['tools']} | {row['fk']} | {row['cost']} |")
         print(f"== {label}: {row}\n")
@@ -161,7 +196,7 @@ def main() -> int:
 Generated {date.today().isoformat()} · {len(all_cases)} synthetic renewal cases · all numbers from
 REAL API runs (cached in `examples/outputs/`, tool traces included). Decision accuracy is scored on
 the model's RAW decision, before the code policy layer can rescue it. Budget note: the expensive
-teacher arm runs as a 3-case SPOT-CHECK of the quality ceiling rather than the full suite —
+teacher arm uses a selected SPOT-CHECK rather than the full suite (see the row for the\nactual number recorded) —
 sampling the ceiling instead of paying for it everywhere. Screening (exemptions, hours math,
 deadlines, evidence) is deterministic code and identical across arms.
 
@@ -174,7 +209,18 @@ authored by Claude Fable 5 (`skills/renewal-prep.md`); "teacher+skill" is Fable 
 quality ceiling. The FK grade targets ≤ 7 (member letters for a general-literacy audience).
 Prices: Haiku 4.5 $1/$5 per 1M tokens; Fable 5 $10/$50 per 1M tokens (list, July 2026).
 """
-    (ROOT / "evals" / "results.md").write_text(md, encoding="utf-8")
+    results_path = ROOT / "evals" / "results.md"
+    if args.check:
+        committed = [ln for ln in results_path.read_text(encoding="utf-8").splitlines()
+                     if ln.startswith("| ") and "claude-" in ln]
+        if committed != table_rows:
+            print("Recorded runs no longer reproduce evals/results.md:", file=sys.stderr)
+            for ln in sorted(set(committed) ^ set(table_rows)):
+                print(f"  {'-' if ln in committed else '+'} {ln}", file=sys.stderr)
+            return 1
+        print(f"OK: the recorded runs reproduce all {len(table_rows)} rows of evals/results.md")
+        return 0
+    results_path.write_text(md, encoding="utf-8")
     print("Wrote evals/results.md")
     return 0
 
