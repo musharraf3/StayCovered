@@ -33,7 +33,7 @@ passes for "filled".
 
 A quote that appears in the source but may sit inside a negated clause is not
 verified: "chest pain at rest" out of "No evidence of chest pain at rest" says
-the opposite of the source. A verb of failure followed by "to" counts as a
+the opposite of the source. A verb of failure followed by "to" (optionally with up to two intervening\n-ly adverbs in the same clause) counts as a
 negation too: "meet the requirement" out of "She failed to meet the
 requirement" is blocked, as are "unable to", "refused to" and "declined to". Any negation earlier in the same clause blocks the
 quote, however far back it is, unless a contrast word ("but", "however") comes
@@ -309,8 +309,15 @@ def _negated(start: int, src: Tokens) -> bool:
             return False
         if tok in NEGATIONS:
             return True
-        if tok in FAILURE_VERBS and j + 1 < len(src.toks) and src.toks[j + 1] == "to":
-            return True
+        if tok in FAILURE_VERBS:
+            k = j + 1
+            while (k <= j + 2 and k < len(src.toks)
+                   and src.clause[k] == src.clause[j]
+                   and src.toks[k].endswith("ly") and src.toks[k] not in CONTRASTS):
+                k += 1
+            if (k < len(src.toks) and src.clause[k] == src.clause[j]
+                    and src.toks[k] == "to"):
+                return True
         j -= 1
     return False
 

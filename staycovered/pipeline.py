@@ -25,22 +25,57 @@ def apply_policy(result: ReviewResult) -> ReviewResult:
     toward MORE help — a passed deadline always routes to a navigator (the
     reconsideration window is time-critical), a likely exemption can never be
     silently dropped, and "ready to submit" can never stand on a file that
-    code says is short on hours or missing proof.
+    code says is short on hours or missing proof, or on a review that was
+    escalated (for example by the citation guard).
     """
     error_checks = {f.check for f in result.findings if f.severity == Severity.ERROR}
     has_exemption = any(f.check == "exemption" for f in result.findings)
     has_barriers = any(f.check == "barriers" for f in result.findings)
 
-    if "deadline" in error_checks and result.decision != Decision.REFER_NAVIGATOR:
+    if "deadline" in error_checks:
         prev = result.decision.value
         result.decision = Decision.REFER_NAVIGATOR
         result.escalate = True
+        dl = next((f for f in result.findings if f.check == "deadline"), None)
+        closed = dl.data.get('reconsideration_closed') if dl and dl.data else None
         result.escalate_reason = (
+            "Policy override: the response deadline and the 90-day reconsideration "
+            "window have both passed, so the path back is a new application. A "
+            "navigator can help file it." if closed is True else
             "Policy override: the response deadline has passed and the 90-day "
             "reconsideration window is running. This is time-critical human-help "
-            "territory, whatever else is true about the file.")
+            "territory, whatever else is true about the file." if closed is False else
+            "Policy override: the response deadline has passed. A navigator must confirm "
+            "the procedural termination date to determine any reconsideration window.")
+        if prev != Decision.REFER_NAVIGATOR.value:
+            result.policy_notes.append(
+                f"decision overridden in code: {prev} → refer_navigator (deadline passed)")
+
+    if result.decision == Decision.LIKELY_EXEMPT and not has_exemption:
+        # The costliest wrong answer here: a member told "you're exempt, stop
+        # counting hours" on facts that show no exemption stops working toward
+        # the 80 hours and loses coverage. Never let that stand on the model's
+        # word alone.
+        prev = result.decision.value
+        result.decision = Decision.ACTION_NEEDED
+        result.escalate = True
+        result.escalate_reason = result.escalate_reason or (
+            "Policy override: the memo says an exemption applies, but code screening "
+            "found none in the facts on file. A navigator should confirm before the "
+            "member relies on it; plan for the hours path in parallel.")
         result.policy_notes.append(
-            f"decision overridden in code: {prev} → refer_navigator (deadline passed)")
+            f"decision overridden in code: {prev} → action_needed (no exemption found "
+            "by code screening)")
+
+    if result.decision == Decision.READY_TO_SUBMIT and result.escalate:
+        # An escalated memo (the citation guard could not verify it, or the model
+        # itself asked for a person) is not ready. Without this the CLI and the
+        # report showed a READY banner above "free human help recommended".
+        prev = result.decision.value
+        result.decision = Decision.ACTION_NEEDED
+        result.policy_notes.append(
+            f"decision overridden in code: {prev} → action_needed (the review was "
+            "escalated, so it is not ready to submit)")
 
     if result.decision == Decision.READY_TO_SUBMIT and (error_checks - {"deadline"}):
         prev = result.decision.value

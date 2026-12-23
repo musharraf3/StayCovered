@@ -306,6 +306,8 @@ class NumericFormatRegressionTests(TestCase):
             ("meet the 80-hour requirement", "She failed to meet the 80-hour requirement in March."),
             ("to meet the 80-hour requirement", "She failed to meet the 80-hour requirement."),
             ("report her hours by the 10th", "She was unable to report her hours by the 10th."),
+            ("meet the 80-hour requirement", "She failed repeatedly to meet the 80-hour requirement."),
+            ("submit the exemption form", "She was unable reliably to submit the exemption form."),
             ("provide proof of enrollment", "He refused to provide proof of enrollment."),
             ("complete the job-training program", "He declined to complete the job-training program."),
             ("submit the exemption form", "The member neglected to submit the exemption form."),
@@ -322,6 +324,7 @@ class NumericFormatRegressionTests(TestCase):
             ("coverage ends after three months", "The first claim failed. Coverage ends after three months."),
             ("appeal was filed on time", "The request was declined; the appeal was filed on time."),
             ("reported 85 hours in March", "She failed the first review, but reported 85 hours in March."),
+            ("to submit the exemption form", "The first submission failed. To submit the exemption form, open the portal."),
         ]:
             with self.subTest(quote=quote, source=src):
                 self.assertTrue(check_quote(quote, src).ok, quote)
