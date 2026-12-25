@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 from staycovered.checks import (
+    INCOME_STANDARD,
     REQUIRED_HOURS,
     check_barriers,
     check_deadline,
@@ -184,6 +185,72 @@ class TestHours(unittest.TestCase):
                 self.assertEqual(f.severity, Severity.ERROR)
                 self.assertEqual(f.data["total"], 80)
                 self.assertEqual(f.data["invalid_hours"], ["education"])
+
+
+class TestIncomePath(unittest.TestCase):
+    def test_standard_is_federal_minimum_wage_times_eighty(self):
+        self.assertEqual(INCOME_STANDARD, 580.0)
+
+    def test_earnings_meet_the_standard_when_hours_fall_short(self):
+        # 60 hours at $12/hour: 20 hours short, but $720 clears $580.
+        acts = [{"type": "employment", "monthly_hours": 60, "monthly_earnings": 720}]
+        f = only(check_hours(base_case(activities=acts), DOCREQ), "hours")
+        self.assertEqual(f.severity, Severity.INFO)
+        self.assertEqual((f.data["met_by"], f.data["shortfall"], f.data["earnings"]),
+                         ("income", 0, 720.0))
+        self.assertIn("$580", f.detail)
+
+    def test_earnings_add_up_across_paid_jobs_only(self):
+        acts = [{"type": "employment", "monthly_hours": 30, "monthly_earnings": 300},
+                {"type": "self_employment", "monthly_hours": 20, "monthly_earnings": 290},
+                {"type": "community_service", "monthly_hours": 10, "monthly_earnings": 999}]
+        f = only(check_hours(base_case(activities=acts), DOCREQ), "hours")
+        self.assertEqual((f.data["met_by"], f.data["earnings"]), ("income", 590.0))
+
+    def test_earnings_below_the_standard_keep_the_shortfall(self):
+        acts = [{"type": "employment", "monthly_hours": 60, "monthly_earnings": 579.99}]
+        f = only(check_hours(base_case(activities=acts), DOCREQ), "hours")
+        self.assertEqual(f.severity, Severity.ERROR)
+        self.assertEqual(f.data["shortfall"], 20)
+        self.assertIn("below the $580 income standard", f.detail)
+
+    def test_seasonal_average_over_six_months(self):
+        acts = [{"type": "employment", "monthly_hours": 10}]
+        ok = base_case(activities=acts, seasonal_monthly_earnings=[1500, 1200, 900, 0, 0, 0])
+        f = only(check_hours(ok, DOCREQ), "hours")
+        self.assertEqual((f.data["met_by"], f.data["earnings"]), ("income", 600.0))
+        short = base_case(activities=acts, seasonal_monthly_earnings=[1500, 1200, 0, 0, 0, 0])
+        self.assertEqual(only(check_hours(short, DOCREQ), "hours").severity, Severity.ERROR)
+
+    def test_bad_earnings_never_meet_the_standard(self):
+        for bad in (float("inf"), float("nan"), -1, "900", True):
+            with self.subTest(bad=bad):
+                acts = [{"type": "employment", "monthly_hours": 60, "monthly_earnings": bad}]
+                f = only(check_hours(base_case(activities=acts), DOCREQ), "hours")
+                self.assertEqual(f.severity, Severity.ERROR)
+                self.assertIn("Earnings need review", f.detail)
+        for seasonal in ([900] * 5, [900] * 5 + ["x"], "900"):
+            with self.subTest(seasonal=seasonal):
+                case = base_case(activities=[{"type": "employment", "monthly_hours": 10}],
+                                 seasonal_monthly_earnings=seasonal)
+                self.assertEqual(only(check_hours(case, DOCREQ), "hours").severity,
+                                 Severity.ERROR)
+
+    def test_invalid_hours_still_need_review_even_with_high_earnings(self):
+        acts = [{"type": "employment", "monthly_hours": "40", "monthly_earnings": 2000}]
+        f = only(check_hours(base_case(activities=acts), DOCREQ), "hours")
+        self.assertEqual(f.severity, Severity.ERROR)
+
+    def test_hours_path_is_unchanged_when_hours_are_met(self):
+        acts = [{"type": "employment", "monthly_hours": 85, "monthly_earnings": 100}]
+        f = only(check_hours(base_case(activities=acts), DOCREQ), "hours")
+        self.assertEqual((f.severity, f.data["met_by"]), (Severity.INFO, "hours"))
+
+    def test_no_bundled_case_reports_earnings(self):
+        # The recorded runs predate the income path; none of them is changed by it.
+        for path in CASES:
+            case = json.loads(path.read_text(encoding="utf-8"))
+            self.assertIsNone(only(check_hours(case, DOCREQ), "hours").data["earnings"])
 
 
 class TestEvidence(unittest.TestCase):

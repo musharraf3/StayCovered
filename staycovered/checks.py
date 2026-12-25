@@ -30,6 +30,13 @@ import math
 from .models import DeadlineStatus, Finding, Severity
 
 REQUIRED_HOURS = 80
+# Income path: earnings of at least the federal minimum wage times 80 hours in
+# the month meet the standard without counting hours (simplified; a state can
+# set a higher wage). Seasonal workers may use their average over six months.
+FEDERAL_MINIMUM_WAGE = 7.25
+INCOME_STANDARD = FEDERAL_MINIMUM_WAGE * REQUIRED_HOURS
+PAID_ACTIVITIES = {"employment", "self_employment"}
+SEASONAL_MONTHS = 6
 CURE_DAYS = 30
 RECONSIDERATION_DAYS = 90
 
@@ -164,10 +171,50 @@ def _hours(activity: dict) -> float | None:
     return float(raw)
 
 
+def _money(raw) -> float | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    if not math.isfinite(raw) or not 0 <= raw <= 1_000_000:
+        return None
+    return float(raw)
+
+
+def _earnings(case: dict, counted: list[dict]) -> tuple[float | None, str, list[str]]:
+    """Monthly earnings for the income path: (amount, how it was found, problems).
+
+    Uses ``monthly_earnings`` on paid activities, or, when the member reports
+    seasonal work, the average of ``seasonal_monthly_earnings`` (six months).
+    Returns None for the amount when no earnings were reported.
+    """
+    problems: list[str] = []
+    seasonal = case.get("seasonal_monthly_earnings")
+    if seasonal is not None:
+        values = [_money(v) for v in seasonal] if isinstance(seasonal, list) else [None]
+        if len(values) != SEASONAL_MONTHS or any(v is None for v in values):
+            problems.append(f"seasonal earnings need {SEASONAL_MONTHS} valid monthly amounts")
+        else:
+            avg = sum(values) / SEASONAL_MONTHS
+            return avg, f"${avg:,.2f} average over {SEASONAL_MONTHS} months of seasonal work", []
+    reported = [(a, a.get("monthly_earnings")) for a in counted
+                if a.get("type") in PAID_ACTIVITIES and "monthly_earnings" in a]
+    if not reported:
+        return None, "", problems
+    amounts = [_money(raw) for _, raw in reported]
+    if any(v is None for v in amounts):
+        problems.append("a reported monthly earnings amount is not a valid number")
+        return None, "", problems
+    total = sum(amounts)
+    return total, f"${total:,.2f} reported monthly earnings", problems
+
+
 def check_hours(case: dict, docreq: dict | None = None) -> list[Finding]:
     """Sum qualifying hours. With ``docreq`` given, only activity types that
     have a proof rule count: an activity outside the qualifying list (say
-    "caregiving") must not quietly lift the total over 80."""
+    "caregiving") must not quietly lift the total over 80.
+
+    When hours fall short, earnings of at least ``INCOME_STANDARD`` in the
+    month (or a six-month seasonal average at that level) meet the standard
+    instead, and the finding says so."""
     acts = case.get("activities", [])
     counted = [a for a in acts if docreq is None or a.get("type") in docreq]
     unrecognized = [a.get("type", "?") for a in acts if a not in counted]
@@ -181,22 +228,45 @@ def check_hours(case: dict, docreq: dict | None = None) -> list[Finding]:
         extra = (f" Not counted: {', '.join(unrecognized)}, which "
                  f"{'is' if len(unrecognized) == 1 else 'are'} not on the qualifying list; "
                  "a navigator can check whether it fits a qualifying category.")
+    earnings, earnings_how, earnings_problems = _earnings(case, counted)
+    income_met = earnings is not None and earnings >= INCOME_STANDARD
     data = {"total": total, "shortfall": max(0, REQUIRED_HOURS - total),
-            "unrecognized": unrecognized, 'invalid_hours': invalid}
+            "unrecognized": unrecognized, 'invalid_hours': invalid,
+            "earnings": earnings, "income_standard": INCOME_STANDARD,
+            "met_by": None}
+    if earnings_problems:
+        extra += (" Earnings need review: " + "; ".join(earnings_problems)
+                  + ", so the income path was not used.")
     if invalid:
         return [Finding('hours', Severity.ERROR,
                         f'Qualifying hours need review: {total:g} validly reported; invalid or missing hours '
                         f'for {", ".join(invalid)}. Reconcile before claiming the standard is met.{extra}', data=data)]
     if total >= REQUIRED_HOURS:
+        data["met_by"] = "hours"
         return [Finding("hours", Severity.INFO,
                         f"Qualifying hours: {total:g} per month ({detail}) — meets the "
                         f"{REQUIRED_HOURS}-hour standard.{extra}", data=data)]
+    if income_met:
+        data["met_by"] = "income"
+        data["shortfall"] = 0
+        return [Finding("hours", Severity.INFO,
+                        f"Qualifying hours: {total:g} per month ({detail}), below "
+                        f"{REQUIRED_HOURS}, but {earnings_how} meet the income standard "
+                        f"(${FEDERAL_MINIMUM_WAGE:.2f} federal minimum wage × {REQUIRED_HOURS} "
+                        f"hours = ${INCOME_STANDARD:,.0f}), so the requirement is met without "
+                        "counting hours. Pay stubs or the income record that show the "
+                        f"earnings are the proof.{extra}", data=data)]
+    income_note = ""
+    if earnings is not None:
+        income_note = (f" Reported earnings ({earnings_how}) are below the "
+                       f"${INCOME_STANDARD:,.0f} income standard, so they do not meet it "
+                       "on their own either.")
     return [Finding("hours", Severity.ERROR,
                     f"Qualifying hours: {total:g} per month ({detail}) — "
                     f"{REQUIRED_HOURS - total:g} hours SHORT of the {REQUIRED_HOURS}-hour "
                     "standard. Close the gap with any qualifying mix (work, school, job "
                     "training, community service) or confirm an exemption before relying on "
-                    f"hours.{extra}", data=data)]
+                    f"hours.{income_note}{extra}", data=data)]
 
 
 def check_evidence(case: dict, docreq: dict) -> list[Finding]:
