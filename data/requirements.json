@@ -12,6 +12,11 @@
       "text": "Qualifying activities include working for pay (including self-employment), attending school or an education program at least half-time, participating in a job-training or workforce program, and performing community service or volunteering with a qualifying organization. Income from seasonal or irregular work can qualify by monthly average. Hours from different activities may be combined freely."
     },
     {
+      "id": "REQ-INCOME",
+      "title": "Earnings can meet the standard instead of hours",
+      "text": "A month also counts if earnings are at least the federal minimum wage times 80 hours ($7.25 x 80 = $580). Then the hours do not have to be counted. People with seasonal work can use their average monthly earnings over the past six months. Pay stubs or the income record that show the earnings are the proof."
+    },
+    {
       "id": "REQ-VERIFY",
       "title": "The state must try to verify before asking you",
       "text": "Before requiring an individual to submit anything, the state must attempt to verify compliance using data it already has — payroll data, program participation records, and other electronic sources. A person is only asked to prove hours or an exemption when data matching cannot confirm it. If you receive a request, it means the data did not settle it, not that you did something wrong."
