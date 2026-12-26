@@ -9,7 +9,6 @@ Built with Claude (`claude-fable-5` as teacher, `claude-haiku-4-5` as worker) ·
 ## The problem
 
 Federal Medicaid work requirements are rolling out now — statewide programs began in 2026, with national implementation required by January 2027 and six-month renewals behind them. The Congressional Budget Office projects millions will lose coverage; the evidence says most of those losses will be **procedural, not substantive**. In Arkansas's 2018 program — the only real-world precedent — about 18,000 people lost coverage in months, and subsequent research found most of them either already met the requirement or qualified for an exemption. They lost coverage because nobody translated the notice, nobody told them they were exempt, and nobody told them which document would prove it.
-For this demo, the income path requires income-bearing documents for reported paid activity; seasonal earnings additionally require an on-hand `seasonal_income_records` tag for records spanning all six months. Unrecognized paid scope or malformed seasonal evidence cannot clear the income gate. These are unverified document-type assertions, not coverage decisions.
 
 The state tells you THAT you must prove something. Nothing tells you HOW. That gap sits entirely on the member's side — which means software can actually fill it.
 
@@ -116,6 +115,27 @@ Offline mode replays the exact bundled synthetic case and historical memo/tool t
 ## What the demo cases cover
 
 Ten synthetic people, modeled on how procedural coverage loss actually happens: the single parent who doesn't know the caretaker exemption exists; the house cleaner paid in cash who believes her 90 real hours "don't count"; the line cook whose renewal went to an old address and who doesn't know about the 90-day reconsideration window; the person in substance-use treatment afraid to report zero hours; the janitor with five days left, no internet, and bounced mail; the member relying on an exemption the facts don't support. Plus the calm cases — hours met, proof in hand — where the right answer is simply "you're ready; here's the envelope."
+
+## Limits
+
+- Ten synthetic cases catch regressions and show failure modes; 9/10 is not
+  an accuracy estimate. The teacher arm was spot-checked on 2 cases only.
+- The model runs were recorded in July 2026 and are replayed offline. The
+  deterministic checks are recomputed on every run, so later rule changes
+  (such as the income path) are covered by unit tests, not by new model runs.
+  No bundled case reports earnings.
+- For this demo, the income path requires income-bearing documents for reported paid activity; seasonal earnings additionally require an on-hand `seasonal_income_records` tag for records spanning all six months. Unrecognized paid scope or malformed seasonal evidence cannot clear the income gate. These are unverified document-type assertions, not coverage decisions.
+- The rules are a simplified illustration of the federal requirements, not
+  any state's policy, a coverage decision or legal advice.
+- No live model calls are part of these checks. GitHub-hosted checks stopped
+  running on this private repo on Dec 22, 2026 (an account billing block,
+  not a test failure); changes since then were tested locally with the
+  commands in the Quickstart.
+
+## Status
+
+This is a stopping point: the offline pipeline, checks and evals are
+complete and reproduce `evals/results.md`. This is a personal project.
 
 ## Responsible use
 
