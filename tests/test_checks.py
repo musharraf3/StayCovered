@@ -246,6 +246,31 @@ class TestIncomePath(unittest.TestCase):
         f = only(check_hours(base_case(activities=acts), DOCREQ), "hours")
         self.assertEqual((f.severity, f.data["met_by"]), (Severity.INFO, "hours"))
 
+    def test_invalid_seasonal_input_cannot_fall_back_to_monthly_income(self):
+        acts = [{"type": "employment", "monthly_hours": 20, "monthly_earnings": 900}]
+        for bad in (None, [900] * 5, [10 ** 400] * 6):
+            f = only(check_hours(base_case(activities=acts, seasonal_monthly_earnings=bad), DOCREQ), "hours")
+            self.assertEqual(f.severity, Severity.ERROR)
+            self.assertIsNone(f.data["met_by"])
+
+    def test_seasonal_income_without_paid_activity_cannot_pass(self):
+        f = only(check_hours(base_case(activities=[], seasonal_monthly_earnings=[600]*6), DOCREQ), "hours")
+        self.assertEqual(f.severity, Severity.ERROR)
+
+    def test_income_path_requires_income_bearing_records(self):
+        acts = [{"type": "employment", "monthly_hours": 20, "monthly_earnings": 900}]
+        f = only(check_evidence(base_case(activities=acts, documents_on_hand=["employer_letter"]), DOCREQ), "evidence")
+        self.assertEqual(f.severity, Severity.ERROR)
+        self.assertIn("income-bearing", f.detail)
+        f = only(check_evidence(base_case(activities=acts, documents_on_hand=["pay_stubs"]), DOCREQ), "evidence")
+        self.assertEqual(f.severity, Severity.INFO)
+
+    def test_seasonal_path_requires_six_month_income_records(self):
+        case = base_case(activities=[{"type": "employment", "monthly_hours": 20}], seasonal_monthly_earnings=[600]*6)
+        self.assertEqual(only(check_evidence(case, DOCREQ), "evidence").severity, Severity.ERROR)
+        case["documents_on_hand"].append("seasonal_income_records")
+        self.assertEqual(only(check_evidence(case, DOCREQ), "evidence").severity, Severity.INFO)
+
     def test_no_bundled_case_reports_earnings(self):
         # The recorded runs predate the income path; none of them is changed by it.
         for path in CASES:

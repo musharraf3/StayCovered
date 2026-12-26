@@ -166,7 +166,7 @@ def _hours(activity: dict) -> float | None:
     raw = activity.get('monthly_hours')
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
-    if not math.isfinite(raw) or not 0 <= raw <= 744:
+    if not 0 <= raw <= 744 or not math.isfinite(raw):
         return None
     return float(raw)
 
@@ -174,7 +174,7 @@ def _hours(activity: dict) -> float | None:
 def _money(raw) -> float | None:
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
-    if not math.isfinite(raw) or not 0 <= raw <= 1_000_000:
+    if not 0 <= raw <= 1_000_000 or not math.isfinite(raw):
         return None
     return float(raw)
 
@@ -187,11 +187,13 @@ def _earnings(case: dict, counted: list[dict]) -> tuple[float | None, str, list[
     Returns None for the amount when no earnings were reported.
     """
     problems: list[str] = []
-    seasonal = case.get("seasonal_monthly_earnings")
-    if seasonal is not None:
+    if "seasonal_monthly_earnings" in case:
+        seasonal = case["seasonal_monthly_earnings"]
+        if not any(a.get("type") in PAID_ACTIVITIES for a in counted):
+            return None, "", ["seasonal income needs a recognized paid activity"]
         values = [_money(v) for v in seasonal] if isinstance(seasonal, list) else [None]
         if len(values) != SEASONAL_MONTHS or any(v is None for v in values):
-            problems.append(f"seasonal earnings need {SEASONAL_MONTHS} valid monthly amounts")
+            return None, "", [f"seasonal earnings need {SEASONAL_MONTHS} valid monthly amounts"]
         else:
             avg = sum(values) / SEASONAL_MONTHS
             return avg, f"${avg:,.2f} average over {SEASONAL_MONTHS} months of seasonal work", []
@@ -280,6 +282,22 @@ def check_evidence(case: dict, docreq: dict) -> list[Finding]:
             continue
         if not any(d in have for d in spec["accepted_documents"]):
             missing.append(f"{a['type']}: need one of {', '.join(spec['accepted_documents'])}")
+    hours = check_hours(case, docreq)[0]
+    if hours.data.get("met_by") == "income":
+        # Generic hours proof is not necessarily income proof. A seasonal
+        # record represents all six months; these are on-hand document types,
+        # not adjudicated or verified amounts.
+        if "seasonal_monthly_earnings" in case:
+            if "seasonal_income_records" not in have:
+                missing.append("seasonal earnings: need records covering the six reported months")
+        else:
+            income_docs = {"employment": {"pay_stubs", "tax_record"},
+                           "self_employment": {"income_ledger", "tax_record", "client_invoices"}}
+            for a in case.get("activities", []):
+                kind = a.get("type")
+                amount = _money(a.get("monthly_earnings"))
+                if kind in income_docs and amount is not None and amount > 0 and not (have & income_docs[kind]):
+                    missing.append(f"{kind}: need income-bearing records, not just hours proof")
     if not missing:
         n = len(case.get("activities", []))
         return [Finding("evidence", Severity.INFO,

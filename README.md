@@ -9,6 +9,7 @@ Built with Claude (`claude-fable-5` as teacher, `claude-haiku-4-5` as worker) ·
 ## The problem
 
 Federal Medicaid work requirements are rolling out now — statewide programs began in 2026, with national implementation required by January 2027 and six-month renewals behind them. The Congressional Budget Office projects millions will lose coverage; the evidence says most of those losses will be **procedural, not substantive**. In Arkansas's 2018 program — the only real-world precedent — about 18,000 people lost coverage in months, and subsequent research found most of them either already met the requirement or qualified for an exemption. They lost coverage because nobody translated the notice, nobody told them they were exempt, and nobody told them which document would prove it.
+For this demo, the income path requires income-bearing documents for reported paid activity; seasonal earnings additionally require an on-hand `seasonal_income_records` tag for records spanning all six months. Unrecognized paid scope or malformed seasonal evidence cannot clear the income gate. These are unverified document-type assertions, not coverage decisions.
 
 The state tells you THAT you must prove something. Nothing tells you HOW. That gap sits entirely on the member's side — which means software can actually fill it.
 
